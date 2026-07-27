@@ -1,0 +1,24 @@
+# Cấu hình cục bộ — CHỨA COOKIE FACEBOOK, không bao giờ commit
+config.json
+
+# Bản gốc giữ lại, có cookie hardcode ở cuối file
+app_backup.py
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Công cụ / IDE
+.claude/
+.vscode/
+.idea/
+prompt.txt
+
+# Hệ điều hành
+Thumbs.db
+desktop.ini
+.DS_Store
