@@ -10,6 +10,25 @@ pip install -r requirements.txt
 python main.py
 ```
 
+## Đóng gói bản .exe
+
+```bash
+pip install nuitka pillow
+python build.py
+```
+
+Ra `build/BM-Tool/BM-Tool.exe` — copy nguyên **thư mục** đó đi máy khác là chạy,
+không cần cài Python.
+
+- **Không lộ mã nguồn**: Nuitka biên dịch Python sang C rồi build nhị phân, bản
+  phát hành không kèm file `.py` nào (khác PyInstaller, vốn chỉ nén bytecode —
+  giải nén ra là đọc lại được). `build.py` tự kiểm tra và báo lỗi nếu còn sót `.py`.
+- **Ẩn console** qua `--windows-console-mode=disable`, **icon** lấy từ `app.ico`
+  do `make_icon.py` sinh ra từ chính logo trong `icons.py` (6 cỡ, 16→256 px).
+- Lần build đầu mất khoảng 5–15 phút; các lần sau nhanh hơn nhờ cache.
+- `config.json` (chứa cookie) **không** đi kèm bản đóng gói — `build.py` xoá nếu
+  thấy lọt vào. Khi chạy, app tạo `config.json` mới cạnh file `.exe`.
+
 ## Luồng sử dụng
 
 1. **Dán cookie** vào ô trên cùng → bấm **Kết nối**. Cookie phải có `c_user` và `xs`.
@@ -30,10 +49,13 @@ python main.py
      một **BM khác của chính cookie** (chọn trong danh sách), hoặc **nhập tay** ID
      (mỗi dòng một ID).
    - **Page đem chia**: toàn bộ page của BM gốc, hoặc tự dán danh sách ID page.
+     Mỗi đối tác chỉ tốn **một** request duy nhất chứa trọn danh sách page —
+     không chia lô, vì bắn nhiều request liên tiếp dễ bị Facebook khoá BM.
    - **Gỡ đối tác** xoá các đối tác đang tick khỏi BM gốc — đối tác mất toàn bộ
      quyền với tài sản đã được chia.
-6. Tab **Cài đặt**: số luồng, delay ngẫu nhiên, số page mỗi request, số lần thử lại,
-   thời gian chờ mạng, tông màu, ghi nhớ cookie. Lưu vào `config.json`.
+6. Tab **Cài đặt**: số luồng, delay ngẫu nhiên, số page mỗi request (**chỉ áp dụng
+   cho nhóm tài sản**), số lần thử lại, thời gian chờ mạng, tông màu, ghi nhớ
+   cookie. Lưu vào `config.json`.
 
 Thiếu dữ liệu ở đâu thì app tự tải ở đó — bấm "Xem trước" hay "Chia page" khi chưa
 có danh sách page sẽ tự tải rồi làm tiếp, không cần sang tab khác bấm nút.
@@ -50,6 +72,8 @@ có danh sách page sẽ tự tải rồi làm tiếp, không cần sang tab kh�
 | `widgets.py` | Thành phần dùng lại: thẻ, chip trạng thái, segmented control, nhật ký, hộp thoại. |
 | `pages.py` | Bốn trang chức năng. |
 | `main.py` | Cửa sổ chính: trạng thái dùng chung, điều phối worker. |
+| `build.py` | Đóng gói bản phát hành bằng Nuitka. |
+| `make_icon.py` | Sinh `app.ico` từ logo trong `icons.py`. |
 
 ### Hai điểm kiến trúc đáng lưu ý
 

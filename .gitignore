@@ -4,6 +4,12 @@ config.json
 # Bản gốc giữ lại, có cookie hardcode ở cuối file
 app_backup.py
 
+# Bản đóng gói Nuitka
+build/
+*.build/
+*.dist/
+*.onefile-build/
+
 # Python
 __pycache__/
 *.py[cod]

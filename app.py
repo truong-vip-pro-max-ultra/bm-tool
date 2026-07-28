@@ -722,15 +722,14 @@ def share_page_partner_bm(
     bm_id: str,
     partner_bm_id: str,
     list_page_id: str | Sequence[Any],
-    batch_size: int = 50,
-    on_batch: Callable[[int, int], None] | None = None,
 ) -> int:
-    """Chia page của BM gốc sang một BM đối tác; tự chia lô như khi chia vào nhóm.
+    """Chia page của BM gốc sang một BM đối tác trong **một** request duy nhất.
+
+    Cố tình không chia lô: gọi mutation này nhiều lần liên tiếp cho cùng một BM
+    dễ bị Facebook khoá BM, nên toàn bộ page đi chung một payload.
 
     Args:
         list_page_id: chuỗi (mỗi dòng một ID) hoặc list ID.
-        batch_size: số page tối đa mỗi request.
-        on_batch: callback ``(số_page_đã_xong, tổng_số_page)`` sau mỗi lô.
 
     Returns:
         Số page đã gửi thành công.
@@ -747,44 +746,37 @@ def share_page_partner_bm(
         referer=f"{BASE_URL}/latest/settings/partners?business_id={bm_id}",
     )
 
-    done = 0
-    for start in range(0, len(page_ids), max(1, batch_size)):
-        batch = page_ids[start : start + max(1, batch_size)]
-        payload = _base_payload(
-            extract_c_user(cookies),
-            info_token,
-            friendly,
-            {
-                "businessID": bm_id,
-                "surfaceParams": {
-                    "flow_source": "BIZ_WEB",
-                    "entry_point": "BIZWEB_SETTINGS_PARTNERS_TAB",
-                    "tab": "PARTNERS",
-                },
-                "toBusinessID": partner_bm_id,
-                "assetAssignments": [
-                    {
-                        "asset_ids": batch,
-                        "asset_type": "PAGE",
-                        "permitted_task_ids": PARTNER_PAGE_TASKS,
-                    }
-                ],
-                "qplJoinID": "f91662c34a24b039d",
+    payload = _base_payload(
+        extract_c_user(cookies),
+        info_token,
+        friendly,
+        {
+            "businessID": bm_id,
+            "surfaceParams": {
+                "flow_source": "BIZ_WEB",
+                "entry_point": "BIZWEB_SETTINGS_PARTNERS_TAB",
+                "tab": "PARTNERS",
             },
-            DOC_IDS["share_partner"],
-            extra={
-                "__bid": bm_id,
-                "__req": "1d",
-                "__crn": "comet.bizweb.BusinessCometBizSuiteSettingsBMPartnersRoute",
-                "qpl_active_flow_ids": "608576956",
-            },
-        )
-        _post(cookies, payload, headers)
-        done += len(batch)
-        if on_batch:
-            on_batch(done, len(page_ids))
-
-    return done
+            "toBusinessID": partner_bm_id,
+            "assetAssignments": [
+                {
+                    "asset_ids": page_ids,
+                    "asset_type": "PAGE",
+                    "permitted_task_ids": PARTNER_PAGE_TASKS,
+                }
+            ],
+            "qplJoinID": "f91662c34a24b039d",
+        },
+        DOC_IDS["share_partner"],
+        extra={
+            "__bid": bm_id,
+            "__req": "1d",
+            "__crn": "comet.bizweb.BusinessCometBizSuiteSettingsBMPartnersRoute",
+            "qpl_active_flow_ids": "608576956",
+        },
+    )
+    _post(cookies, payload, headers)
+    return len(page_ids)
 
 
 def remove_partner_bm(cookies: str, info_token: dict, bm_id: str, partner_bm_id: str) -> bool:

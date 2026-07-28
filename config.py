@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
-CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
+
+def _base_dir() -> Path:
+    """Thư mục chứa chương trình — cạnh file .exe khi đã đóng gói Nuitka."""
+    # Nuitka đặt '__compiled__' vào module đã biên dịch; PyInstaller đặt sys.frozen.
+    if "__compiled__" in globals() or getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+CONFIG_PATH = _base_dir() / "config.json"
 
 DEFAULTS: dict[str, Any] = {
     "cookie": "",

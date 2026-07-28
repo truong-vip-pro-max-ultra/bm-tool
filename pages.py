@@ -1213,6 +1213,10 @@ class SettingsPage(BasePage):
         self.batch_input = QSpinBox()
         self.batch_input.setRange(1, 500)
         self.batch_input.setSuffix("  page / request")
+        self.batch_input.setToolTip(
+            "Chỉ áp dụng khi chia page vào nhóm tài sản.\n"
+            "Chia page sang BM đối tác luôn gửi trọn danh sách trong 1 request."
+        )
 
         self.retry_input = QSpinBox()
         self.retry_input.setRange(0, 10)

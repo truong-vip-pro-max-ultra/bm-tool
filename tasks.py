@@ -424,9 +424,9 @@ def task_share_pages_to_partners(
     def handle_one(partner: dict) -> int:
         worker.check_cancel()
         name = partner.get("name") or partner["id"]
-
-        def on_batch(current: int, batch_total: int) -> None:
-            worker.emit_log(f"'{name}': đã chia {current}/{batch_total} page", INFO)
+        # Cố ý gửi trọn danh sách trong 1 request: chia lô nhiều request liên tiếp
+        # sang cùng một BM đối tác dễ bị Facebook khoá BM.
+        worker.emit_log(f"'{name}': đang chia {len(page_ids)} page trong 1 request...", INFO)
 
         count = worker.call_with_retry(
             settings,
@@ -436,8 +436,6 @@ def task_share_pages_to_partners(
                 bm_id,
                 partner["id"],
                 page_ids,
-                batch_size=settings.batch_size,
-                on_batch=on_batch,
             ),
             f"Chia page sang '{name}'",
         )
