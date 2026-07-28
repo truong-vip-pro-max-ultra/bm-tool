@@ -23,6 +23,9 @@ __all__ = [
     "create_group_bm",
     "share_page_to_group_bm",
     "remove_group_bm",
+    "get_list_partner_bm",
+    "share_page_partner_bm",
+    "remove_partner_bm",
     "extract_c_user",
     "extract_b_user",
     "extract_i_user",
@@ -48,7 +51,25 @@ DOC_IDS = {
     "create_group": "9681139855337189",
     "add_assets": "26912332965057029",
     "remove_group": "24098009339804395",
+    "list_partner": "27822576220705255",
+    "share_partner": "36834848439495175",
+    "remove_partner": "27615008214806364",
 }
+
+#: Bộ quyền mặc định gán kèm page khi chia sang BM đối tác (task ID của Facebook,
+#: đúng bằng bộ mà giao diện web gửi khi tick "toàn quyền" cho trang).
+PARTNER_PAGE_TASKS = [
+    "461340961883703",
+    "556750461849806",
+    "696659004201852",
+    "275298030109664",
+    "270956550540539",
+    "794616964377599",
+    "997951390947110",
+    "967977242754531",
+    "1370797498202499",
+    "2565488997052663",
+]
 
 
 class FacebookApiError(RuntimeError):
@@ -637,6 +658,158 @@ def remove_group_bm(cookies: str, info_token: dict, bm_id: str, group_bm_id: str
         referer=(
             f"{BASE_URL}/latest/settings/business_asset_groups/?business_id={bm_id}"
             f"&selected_asset_id={group_bm_id}&selected_asset_type=business-resource-group"
+        ),
+    )
+
+    _post(cookies, payload, headers)
+    return True
+
+
+# --------------------------------------------------------------------------- #
+# BM đối tác (Partner)
+# --------------------------------------------------------------------------- #
+
+def get_list_partner_bm(cookies: str, info_token: dict, bm_id: str) -> list[dict]:
+    """Danh sách BM đối tác của một BM gốc.
+
+    Returns:
+        list ``{'id': ..., 'name': ...}``.
+    """
+    friendly = "BusinessCometBizSuiteSettingsPartnersRootQuery"
+    payload = _base_payload(
+        extract_c_user(cookies),
+        info_token,
+        friendly,
+        {"businessID": bm_id, "isUnifiedSettingsV2": True},
+        DOC_IDS["list_partner"],
+        extra={
+            "__bid": bm_id,
+            "__req": "4i",
+            "__crn": "comet.bizweb.BusinessCometBizSuiteSettingsBusinessUsersRoute",
+        },
+    )
+
+    headers = _headers(
+        cookies,
+        friendly,
+        info_token["lsd"],
+        referer=f"{BASE_URL}/latest/settings/partners?business_id={bm_id}",
+    )
+
+    data = _post(cookies, payload, headers)
+    # Tìm theo tên connection thay vì đường dẫn cứng data.business.all_partners_
+    # businesses — phản hồi còn kèm 'id' của chính BM gốc ở cùng cấp.
+    connection = _deep_find(data.get("data") or {}, "all_partners_businesses")
+    if not isinstance(connection, dict):
+        raise FacebookApiError("Không đọc được danh sách đối tác từ phản hồi.")
+
+    partners: list[dict] = []
+    seen: set[str] = set()
+    for edge in connection.get("edges") or []:
+        node = (edge or {}).get("node") or {}
+        partner_id = str(node.get("id") or "")
+        # BM gốc không phải đối tác của chính nó — loại cho chắc.
+        if partner_id and partner_id != bm_id and partner_id not in seen:
+            seen.add(partner_id)
+            partners.append({"id": partner_id, "name": node.get("name") or partner_id})
+
+    return partners
+
+
+def share_page_partner_bm(
+    cookies: str,
+    info_token: dict,
+    bm_id: str,
+    partner_bm_id: str,
+    list_page_id: str | Sequence[Any],
+    batch_size: int = 50,
+    on_batch: Callable[[int, int], None] | None = None,
+) -> int:
+    """Chia page của BM gốc sang một BM đối tác; tự chia lô như khi chia vào nhóm.
+
+    Args:
+        list_page_id: chuỗi (mỗi dòng một ID) hoặc list ID.
+        batch_size: số page tối đa mỗi request.
+        on_batch: callback ``(số_page_đã_xong, tổng_số_page)`` sau mỗi lô.
+
+    Returns:
+        Số page đã gửi thành công.
+    """
+    page_ids = parse_page_ids(list_page_id)
+    if not page_ids:
+        return 0
+
+    friendly = "useBulkAssignAssetsToPartnersMutation"
+    headers = _headers(
+        cookies,
+        friendly,
+        info_token["lsd"],
+        referer=f"{BASE_URL}/latest/settings/partners?business_id={bm_id}",
+    )
+
+    done = 0
+    for start in range(0, len(page_ids), max(1, batch_size)):
+        batch = page_ids[start : start + max(1, batch_size)]
+        payload = _base_payload(
+            extract_c_user(cookies),
+            info_token,
+            friendly,
+            {
+                "businessID": bm_id,
+                "surfaceParams": {
+                    "flow_source": "BIZ_WEB",
+                    "entry_point": "BIZWEB_SETTINGS_PARTNERS_TAB",
+                    "tab": "PARTNERS",
+                },
+                "toBusinessID": partner_bm_id,
+                "assetAssignments": [
+                    {
+                        "asset_ids": batch,
+                        "asset_type": "PAGE",
+                        "permitted_task_ids": PARTNER_PAGE_TASKS,
+                    }
+                ],
+                "qplJoinID": "f91662c34a24b039d",
+            },
+            DOC_IDS["share_partner"],
+            extra={
+                "__bid": bm_id,
+                "__req": "1d",
+                "__crn": "comet.bizweb.BusinessCometBizSuiteSettingsBMPartnersRoute",
+                "qpl_active_flow_ids": "608576956",
+            },
+        )
+        _post(cookies, payload, headers)
+        done += len(batch)
+        if on_batch:
+            on_batch(done, len(page_ids))
+
+    return done
+
+
+def remove_partner_bm(cookies: str, info_token: dict, bm_id: str, partner_bm_id: str) -> bool:
+    """Gỡ một BM đối tác khỏi BM gốc."""
+    friendly = "BizKitSettingsRemoveBusinessPartnerMutation"
+    payload = _base_payload(
+        extract_c_user(cookies),
+        info_token,
+        friendly,
+        {"businessID": bm_id, "partnerBusinessID": partner_bm_id},
+        DOC_IDS["remove_partner"],
+        extra={
+            "__bid": bm_id,
+            "__req": "3e",
+            "__crn": "comet.bizweb.BusinessCometBizSuiteSettingsBMPartnersRoute",
+        },
+    )
+
+    headers = _headers(
+        cookies,
+        friendly,
+        info_token["lsd"],
+        referer=(
+            f"{BASE_URL}/latest/settings/partners?business_id={bm_id}"
+            f"&selected_partner_id={partner_bm_id}"
         ),
     )
 

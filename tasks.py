@@ -399,6 +399,110 @@ def task_share_pages(
     return {"shared": shared_total, "errors": errors}
 
 
+def task_load_partners(worker: Worker, cookie: str, info_token: dict, bm_id: str) -> list[dict]:
+    worker.emit_log("Đang tải danh sách BM đối tác...", INFO)
+    partners = fb.get_list_partner_bm(cookie, info_token, bm_id)
+    worker.emit_log(f"Tìm thấy {len(partners)} đối tác.", OK)
+    return partners
+
+
+def task_share_pages_to_partners(
+    worker: Worker,
+    cookie: str,
+    info_token: dict,
+    bm_id: str,
+    partners: list[dict],
+    page_ids: list[str],
+    settings: RunSettings,
+) -> dict:
+    """Chia cùng một danh sách page sang nhiều BM đối tác."""
+    total = len(partners)
+    done = 0
+    errors: list[str] = []
+    shared_total = 0
+
+    def handle_one(partner: dict) -> int:
+        worker.check_cancel()
+        name = partner.get("name") or partner["id"]
+
+        def on_batch(current: int, batch_total: int) -> None:
+            worker.emit_log(f"'{name}': đã chia {current}/{batch_total} page", INFO)
+
+        count = worker.call_with_retry(
+            settings,
+            lambda: fb.share_page_partner_bm(
+                cookie,
+                info_token,
+                bm_id,
+                partner["id"],
+                page_ids,
+                batch_size=settings.batch_size,
+                on_batch=on_batch,
+            ),
+            f"Chia page sang '{name}'",
+        )
+        worker.emit_log(f"'{name}': hoàn tất {count} page.", OK)
+        worker.sleep_delay(settings)
+        return count
+
+    with ThreadPoolExecutor(max_workers=settings.threads) as pool:
+        for partner, result in zip(partners, pool.map(_safe(handle_one), partners)):
+            done += 1
+            worker.progress.emit(done, total)
+            if isinstance(result, Exception):
+                if isinstance(result, TaskCancelled):
+                    continue
+                message = f"Đối tác '{partner.get('name') or partner['id']}' thất bại: {result}"
+                errors.append(message)
+                worker.emit_log(message, ERROR)
+            else:
+                shared_total += result
+
+    return {"shared": shared_total, "errors": errors}
+
+
+def task_remove_partners(
+    worker: Worker,
+    cookie: str,
+    info_token: dict,
+    bm_id: str,
+    partners: list[dict],
+    settings: RunSettings,
+) -> dict:
+    """Gỡ nhiều BM đối tác khỏi BM gốc."""
+    total = len(partners)
+    done = 0
+    removed: list[dict] = []
+    errors: list[str] = []
+
+    def handle_one(partner: dict) -> dict:
+        worker.check_cancel()
+        name = partner.get("name") or partner["id"]
+        worker.call_with_retry(
+            settings,
+            lambda: fb.remove_partner_bm(cookie, info_token, bm_id, partner["id"]),
+            f"Gỡ đối tác '{name}'",
+        )
+        worker.emit_log(f"Đã gỡ đối tác '{name}' · ID {partner['id']}", OK)
+        worker.sleep_delay(settings)
+        return partner
+
+    with ThreadPoolExecutor(max_workers=settings.threads) as pool:
+        for partner, result in zip(partners, pool.map(_safe(handle_one), partners)):
+            done += 1
+            worker.progress.emit(done, total)
+            if isinstance(result, Exception):
+                if isinstance(result, TaskCancelled):
+                    continue
+                message = f"Gỡ đối tác '{partner.get('name') or partner['id']}' thất bại: {result}"
+                errors.append(message)
+                worker.emit_log(message, ERROR)
+            else:
+                removed.append(result)
+
+    return {"removed": removed, "errors": errors}
+
+
 def _safe(fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
     """Bọc hàm để lỗi của một item không làm hỏng cả pool — trả về Exception."""
 

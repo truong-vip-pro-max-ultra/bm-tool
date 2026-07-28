@@ -31,7 +31,7 @@ import tasks
 import theme
 import widgets as w
 from config import Config
-from pages import CreateGroupPage, ManageGroupPage, SettingsPage
+from pages import CreateGroupPage, ManageGroupPage, PartnerPage, SettingsPage
 
 APP_NAME = "BM Group Manager"
 APP_VERSION = "1.0"
@@ -51,9 +51,10 @@ class MainWindow(QMainWindow):
         self.businesses: dict[str, str] = {}
         self.pages: list[dict] = []
         self.groups: list[dict] = []
-        self._loaded = {"pages": False, "groups": False}
-        self._loading = {"pages": False, "groups": False}
-        self._after_load: dict[str, list] = {"pages": [], "groups": []}
+        self.partners: list[dict] = []
+        self._loaded = {"pages": False, "groups": False, "partners": False}
+        self._loading = {"pages": False, "groups": False, "partners": False}
+        self._after_load: dict[str, list] = {"pages": [], "groups": [], "partners": []}
         self._worker: tasks.Worker | None = None
         self._queue: list[tuple] = []
 
@@ -88,8 +89,9 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.create_page = CreateGroupPage(self)
         self.manage_page = ManageGroupPage(self)
+        self.partner_page = PartnerPage(self)
         self.settings_page = SettingsPage(self)
-        for page in (self.create_page, self.manage_page, self.settings_page):
+        for page in (self.create_page, self.manage_page, self.partner_page, self.settings_page):
             self.stack.addWidget(page)
 
         log_container = QWidget()
@@ -149,10 +151,12 @@ class MainWindow(QMainWindow):
         entries = [
             ("Tạo nhóm & chia page", "plus-circle"),
             ("Quản lý nhóm", "grid"),
+            ("BM đối tác", "share"),
             ("Cài đặt", "sliders"),
         ]
         for index, (text, icon_name) in enumerate(entries):
-            nav = QPushButton(f"  {text}")
+            # '&&' vì Qt hiểu '&' là ký tự tắt và sẽ nuốt mất nó khi hiển thị.
+            nav = QPushButton(f"  {text.replace('&', '&&')}")
             nav.setObjectName("NavButton")
             nav.setCheckable(True)
             nav.setCursor(Qt.PointingHandCursor)
@@ -308,6 +312,12 @@ class MainWindow(QMainWindow):
         """Bảo đảm đã có danh sách nhóm rồi mới chạy ``then``."""
         self._ensure("groups", tasks.task_load_groups, "Đang tải danh sách nhóm...", then, force)
 
+    def ensure_partners(self, then=None, force: bool = False) -> None:
+        """Bảo đảm đã có danh sách BM đối tác rồi mới chạy ``then``."""
+        self._ensure(
+            "partners", tasks.task_load_partners, "Đang tải danh sách đối tác...", then, force
+        )
+
     def _ensure(self, key: str, task, busy_text: str, then, force: bool) -> None:
         if not self.require_connection():
             return
@@ -347,13 +357,14 @@ class MainWindow(QMainWindow):
     def _reset_data(self) -> None:
         self.pages = []
         self.groups = []
-        self._loaded = {"pages": False, "groups": False}
-        self._loading = {"pages": False, "groups": False}
-        self._after_load = {"pages": [], "groups": []}
+        self.partners = []
+        self._loaded = {"pages": False, "groups": False, "partners": False}
+        self._loading = {"pages": False, "groups": False, "partners": False}
+        self._after_load = {"pages": [], "groups": [], "partners": []}
 
     def _broadcast(self) -> None:
         """Báo cho mọi trang biết dữ liệu dùng chung vừa đổi."""
-        for page in (self.create_page, self.manage_page, self.settings_page):
+        for page in (self.create_page, self.manage_page, self.partner_page, self.settings_page):
             page.on_data_changed()
 
     def after_groups_created(self) -> None:
@@ -368,8 +379,12 @@ class MainWindow(QMainWindow):
             color = theme.COLORS["accent"] if button.isChecked() else theme.COLORS["text_dim"]
             button.setIcon(icons.icon(button.property("icon_name"), color, 18))
 
-        if index == 1 and self.info_token and self.bm_id:
+        if not (self.info_token and self.bm_id):
+            return
+        if index == 1:
             self.ensure_groups()
+        elif index == 2:
+            self.ensure_partners()
 
     def _toggle_cookie_visibility(self) -> None:
         hidden = self.cookie_input.echoMode() == QLineEdit.Password
@@ -397,11 +412,17 @@ class MainWindow(QMainWindow):
         self.theme_button.setText("  Tông sáng" if name == "dark" else "  Tông tối")
         self.setWindowIcon(icons.app_icon(theme.COLORS["accent"], 64))
 
-        index = self.settings_page.theme_input.findData(name)
-        if index >= 0 and self.settings_page.theme_input.currentIndex() != index:
-            self.settings_page.theme_input.blockSignals(True)
-            self.settings_page.theme_input.setCurrentIndex(index)
-            self.settings_page.theme_input.blockSignals(False)
+        # SettingsPage có thể gọi ngược apply_theme ngay trong lúc khởi tạo (khi
+        # nạp tông đã lưu), lúc đó thuộc tính settings_page chưa tồn tại.
+        settings_page = getattr(self, "settings_page", None)
+        if settings_page is None:
+            return
+
+        index = settings_page.theme_input.findData(name)
+        if index >= 0 and settings_page.theme_input.currentIndex() != index:
+            settings_page.theme_input.blockSignals(True)
+            settings_page.theme_input.setCurrentIndex(index)
+            settings_page.theme_input.blockSignals(False)
 
     # ------------------------------------------------------------------ #
     # Kết nối & chọn BM
@@ -454,9 +475,12 @@ class MainWindow(QMainWindow):
         self._broadcast()
         self.notify(f"Đang làm việc với BM: {self.bm_combo.currentText()}", "info")
 
-        # Tải sẵn nhóm và page của BM mới — hai lượt này tự xếp hàng nối nhau.
+        # Tải sẵn nhóm và page của BM mới — các lượt này tự xếp hàng nối nhau.
         self.ensure_groups()
         self.ensure_pages()
+        # Đối tác chỉ cần khi đang đứng ở tab đó; nơi khác sẽ tải lúc chuyển tab.
+        if self.stack.currentIndex() == 2:
+            self.ensure_partners()
 
     # ------------------------------------------------------------------ #
     # Vòng đời worker

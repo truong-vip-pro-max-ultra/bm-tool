@@ -24,7 +24,15 @@ python main.py
    - Bấm **Xem trước** để dựng bảng, sửa lại nếu cần, rồi **Bắt đầu tạo nhóm**.
      Xong sẽ tự chuyển sang tab Quản lý với danh sách đã cập nhật.
 4. Tab **Quản lý nhóm**: tìm kiếm, tick chọn để **Chia page** bổ sung hoặc **Xoá nhóm**.
-5. Tab **Cài đặt**: số luồng, delay ngẫu nhiên, số page mỗi request, số lần thử lại,
+5. Tab **BM đối tác**: xem danh sách BM đối tác của BM gốc, chia page sang đối tác
+   hoặc gỡ đối tác.
+   - **Đối tác nhận** lấy từ một trong ba nguồn: các đối tác đang **tick** ở bảng,
+     một **BM khác của chính cookie** (chọn trong danh sách), hoặc **nhập tay** ID
+     (mỗi dòng một ID).
+   - **Page đem chia**: toàn bộ page của BM gốc, hoặc tự dán danh sách ID page.
+   - **Gỡ đối tác** xoá các đối tác đang tick khỏi BM gốc — đối tác mất toàn bộ
+     quyền với tài sản đã được chia.
+6. Tab **Cài đặt**: số luồng, delay ngẫu nhiên, số page mỗi request, số lần thử lại,
    thời gian chờ mạng, tông màu, ghi nhớ cookie. Lưu vào `config.json`.
 
 Thiếu dữ liệu ở đâu thì app tự tải ở đó — bấm "Xem trước" hay "Chia page" khi chưa
@@ -34,19 +42,20 @@ có danh sách page sẽ tự tải rồi làm tiếp, không cần sang tab kh�
 
 | File | Vai trò |
 |------|---------|
-| `app.py` | Lớp API thuần: token, liệt kê BM / nhóm / page, tạo nhóm, thêm page, xoá nhóm. Không phụ thuộc GUI. |
+| `app.py` | Lớp API thuần: token, liệt kê BM / nhóm / page / đối tác, tạo nhóm, thêm page, xoá nhóm, chia page cho đối tác, gỡ đối tác. Không phụ thuộc GUI. |
 | `tasks.py` | Thuật toán chia page + worker chạy nền (đa luồng, delay, thử lại, huỷ giữa chừng). |
 | `config.py` | Đọc / ghi `config.json`. |
 | `theme.py` | Bảng màu và stylesheet, hai tông tối / sáng. |
 | `icons.py` | Bộ icon SVG nội tuyến, tô màu theo tông giao diện. |
 | `widgets.py` | Thành phần dùng lại: thẻ, chip trạng thái, segmented control, nhật ký, hộp thoại. |
-| `pages.py` | Ba trang chức năng. |
+| `pages.py` | Bốn trang chức năng. |
 | `main.py` | Cửa sổ chính: trạng thái dùng chung, điều phối worker. |
 
 ### Hai điểm kiến trúc đáng lưu ý
 
-**Dữ liệu dùng chung.** Danh sách page và nhóm chỉ tồn tại một bản duy nhất trên
-`MainWindow`. Các trang lấy qua `ensure_pages()` / `ensure_groups()` — hai hàm này
+**Dữ liệu dùng chung.** Danh sách page, nhóm và đối tác chỉ tồn tại một bản duy nhất
+trên `MainWindow`. Các trang lấy qua `ensure_pages()` / `ensure_groups()` /
+`ensure_partners()` — các hàm này
 tự tải nếu chưa có, gộp nhiều lời gọi trùng thành một lượt, rồi phát
 `on_data_changed()` cho mọi trang. Nhờ vậy các tab luôn nhất quán và không có tab
 nào giữ bản sao cũ.
@@ -66,6 +75,12 @@ vẫn cần UA).
 
 **"Cookie đã hết hạn, bị đăng xuất hoặc đang checkpoint"**
 Đây mới là lỗi cookie thật — HTML trả về có `"ACCOUNT_ID":"0"`. Lấy lại cookie mới.
+
+**Danh sách đối tác thiếu so với trên web**
+Query đối tác (`DOC_IDS["list_partner"]`) không nhận biến cursor nên hiện chỉ lấy
+**trang đầu** — BM nào nhiều đối tác hơn một trang sẽ bị thiếu phần sau. Muốn lấy
+đủ phải capture lại request phân trang của tab Partners rồi bổ sung vòng lặp cursor
+như `get_list_group_bm()` đang làm.
 
 **Facebook đổi API** → các `doc_id` gom trong `DOC_IDS` ở đầu `app.py`, chỉ cần
 cập nhật ở đó.

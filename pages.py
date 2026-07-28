@@ -1,4 +1,4 @@
-"""Ba trang chức năng: tạo nhóm & chia page, quản lý nhóm, cài đặt."""
+"""Bốn trang chức năng: tạo nhóm & chia page, quản lý nhóm, BM đối tác, cài đặt."""
 
 from __future__ import annotations
 
@@ -34,6 +34,12 @@ import widgets as w
 
 #: Thứ tự các chế độ chia page, khớp với thứ tự nút trên SegmentedControl.
 MODES = ("even", "fixed", "manual")
+
+#: Nguồn lấy ID đối tác nhận page, khớp thứ tự nút trên SegmentedControl.
+PARTNER_SOURCES = ("checked", "own_bm", "manual")
+
+#: Nguồn lấy danh sách page đem chia, khớp thứ tự nút trên SegmentedControl.
+PAGE_SOURCES = ("all", "manual")
 
 
 class BasePage(QWidget):
@@ -764,7 +770,386 @@ class DistributeDialog(QDialog):
 
 
 # --------------------------------------------------------------------------- #
-# Trang 3 — Cài đặt
+# Trang 3 — BM đối tác
+# --------------------------------------------------------------------------- #
+
+class PartnerPage(BasePage):
+    title = "BM đối tác"
+    subtitle = "Xem đối tác của BM gốc, chia page sang đối tác hoặc gỡ đối tác."
+    icon_name = "share"
+
+    def __init__(self, ctx: Any, parent: QWidget | None = None) -> None:
+        super().__init__(ctx, parent)
+
+        self.refresh_button = w.button("Tải lại", "refresh")
+        self.refresh_button.clicked.connect(self.reload)
+        self.head.addWidget(self.refresh_button)
+
+        self.content.addLayout(self._build_stats())
+
+        columns = QHBoxLayout()
+        columns.setSpacing(16)
+        columns.addWidget(self._build_share_card(), 0)
+        columns.addWidget(self._build_partner_card(), 1)
+        self.content.addLayout(columns, 1)
+
+        self._sync_partner_source()
+        self._sync_page_source()
+
+    # -- dựng giao diện ----------------------------------------------------- #
+    def _build_stats(self) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.stat_partners = w.StatBox("Đối tác của BM")
+        self.stat_pages = w.StatBox("Page trong BM")
+        self.stat_targets = w.StatBox("Đối tác sẽ nhận")
+        self.stat_share = w.StatBox("Page sẽ chia")
+        for box in (self.stat_partners, self.stat_pages, self.stat_targets, self.stat_share):
+            row.addWidget(box, 1)
+        return row
+
+    def _build_share_card(self) -> QWidget:
+        column = QWidget()
+        column.setMinimumWidth(340)
+        column.setMaximumWidth(420)
+        layout = QVBoxLayout(column)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(16)
+
+        card = w.Card("Chia page sang đối tác", icon_name="share")
+
+        self.share_button = w.button("Chia page", "play", "Primary")
+        self.share_button.setToolTip("Chia danh sách page bên dưới sang các BM đối tác đã chọn")
+        self.share_button.clicked.connect(self._share_pages)
+        card.add_header_widget(self.share_button)
+
+        # --- Đối tác nhận page ---
+        card.add(w.section_label("Đối tác nhận"))
+        self.partner_source = w.SegmentedControl(["Đã tick", "BM của cookie", "Nhập tay"])
+        self.partner_source.changed.connect(lambda *_: self._sync_partner_source())
+        card.add(self.partner_source)
+
+        self.own_bm_combo = QComboBox()
+        self.own_bm_combo.setMinimumHeight(36)
+        self.own_bm_combo.setPlaceholderText("Kết nối cookie để tải danh sách BM")
+        self.own_bm_combo.currentIndexChanged.connect(lambda *_: self._update_stats())
+        card.add(self.own_bm_combo)
+
+        self.partner_ids_input = QPlainTextEdit()
+        self.partner_ids_input.setPlaceholderText("Mỗi dòng một ID BM đối tác\n1424281276385197")
+        self.partner_ids_input.setMinimumHeight(72)
+        self.partner_ids_input.setMaximumHeight(84)
+        self.partner_ids_input.textChanged.connect(self._update_stats)
+        card.add(self.partner_ids_input)
+
+        self.partner_hint = w.hint("")
+        card.add(self.partner_hint)
+
+        # --- Page đem chia ---
+        card.add(w.divider())
+        card.add(w.section_label("Page đem chia"))
+
+        self.page_source = w.SegmentedControl(["Tất cả page của BM", "Nhập tay"])
+        self.page_source.changed.connect(lambda *_: self._sync_page_source())
+        card.add(self.page_source)
+
+        self.page_ids_input = QPlainTextEdit()
+        self.page_ids_input.setPlaceholderText("Mỗi dòng một ID page\n100012345678901")
+        self.page_ids_input.setMinimumHeight(72)
+        self.page_ids_input.setMaximumHeight(96)
+        self.page_ids_input.textChanged.connect(self._update_stats)
+        card.add(self.page_ids_input)
+
+        self.load_pages_button = w.button("Tải page của BM", "download")
+        self.load_pages_button.clicked.connect(lambda: self.ctx.ensure_pages(force=True))
+        card.add(self.load_pages_button)
+
+        self.page_hint = w.hint("")
+        card.add(self.page_hint)
+
+        layout.addWidget(card)
+        layout.addStretch(1)
+        return column
+
+    def _build_partner_card(self) -> QWidget:
+        card = w.Card(
+            "Danh sách BM đối tác",
+            "Tick chọn để chia page hoặc gỡ khỏi BM gốc.",
+            "users",
+        )
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        self.search_input = w.search_box("Tìm theo tên hoặc ID đối tác...")
+        self.search_input.textChanged.connect(self._apply_filter)
+        toolbar.addWidget(self.search_input, 1)
+
+        select_all = w.button("Chọn tất cả", "check")
+        clear_selection = w.button("Bỏ chọn", "", "Ghost")
+        select_all.clicked.connect(lambda: self._set_all_checked(True))
+        clear_selection.clicked.connect(lambda: self._set_all_checked(False))
+        toolbar.addWidget(select_all)
+        toolbar.addWidget(clear_selection)
+        card.add(toolbar)
+
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["", "Tên đối tác", "ID đối tác"])
+        w.configure_table(self.table, stretch_column=1)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        self.table.setColumnWidth(0, 42)
+        self.table.setMinimumHeight(180)
+        self.table.itemChanged.connect(lambda *_: self._update_stats())
+        card.add(self.table)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.count_label = w.hint("Chưa tải dữ liệu.")
+        actions.addWidget(self.count_label, 1)
+
+        remove_button = w.button(
+            "Gỡ đối tác", "trash", "Danger", tooltip="Xoá các BM đối tác đã tick khỏi BM gốc"
+        )
+        remove_button.clicked.connect(self._remove_selected)
+        actions.addWidget(remove_button)
+        card.add(actions)
+        return card
+
+    # -- trạng thái --------------------------------------------------------- #
+    @property
+    def partners(self) -> list[dict]:
+        """Danh sách đối tác dùng chung với cửa sổ chính (không giữ bản sao riêng)."""
+        return self.ctx.partners
+
+    def reload(self) -> None:
+        self.ctx.ensure_partners(force=True)
+
+    def on_data_changed(self) -> None:
+        self._fill_own_bm_combo()
+        self._refresh_table()
+
+    def _partner_source(self) -> str:
+        return PARTNER_SOURCES[max(0, self.partner_source.current_index())]
+
+    def _page_source(self) -> str:
+        return PAGE_SOURCES[max(0, self.page_source.current_index())]
+
+    def _sync_partner_source(self) -> None:
+        source = self._partner_source()
+        self.own_bm_combo.setVisible(source == "own_bm")
+        self.partner_ids_input.setVisible(source == "manual")
+        self.partner_hint.setText(
+            {
+                "checked": "Lấy các đối tác đang tick ở bảng bên phải.",
+                "own_bm": "Chia sang một BM khác của chính cookie này — không cần là đối tác sẵn có.",
+                "manual": "Tự dán ID BM nhận page, mỗi dòng một ID.",
+            }[source]
+        )
+        self._update_stats()
+
+    def _sync_page_source(self) -> None:
+        manual = self._page_source() == "manual"
+        self.page_ids_input.setVisible(manual)
+        self.load_pages_button.setVisible(not manual)
+        self.page_hint.setText(
+            "Tự dán ID page, mỗi dòng một ID."
+            if manual
+            else "Chia toàn bộ page của BM gốc — thiếu thì tự tải khi bấm “Chia page”."
+        )
+        self._update_stats()
+
+    def _fill_own_bm_combo(self) -> None:
+        """Danh sách BM của cookie, bỏ BM gốc đang chọn."""
+        current = self.own_bm_combo.currentData()
+        self.own_bm_combo.blockSignals(True)
+        self.own_bm_combo.clear()
+        for bm_id, name in self.ctx.businesses.items():
+            if bm_id != self.ctx.bm_id:
+                self.own_bm_combo.addItem(f"{name}  ·  {bm_id}", bm_id)
+        index = self.own_bm_combo.findData(current)
+        self.own_bm_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.own_bm_combo.blockSignals(False)
+
+    def _refresh_table(self) -> None:
+        # Giữ lại các đối tác đang tick khi bảng được dựng lại (vd vừa tải xong page).
+        checked = self._checked_ids()
+
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(self.partners))
+        for row, partner in enumerate(self.partners):
+            check = QTableWidgetItem()
+            check.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            check.setCheckState(Qt.Checked if partner["id"] in checked else Qt.Unchecked)
+
+            name = QTableWidgetItem(partner["name"])
+            partner_id = QTableWidgetItem(partner["id"])
+            partner_id.setForeground(w.dim_color())
+
+            self.table.setItem(row, 0, check)
+            self.table.setItem(row, 1, name)
+            self.table.setItem(row, 2, partner_id)
+        self.table.blockSignals(False)
+
+        self.count_label.setText(
+            f"{len(self.partners)} đối tác của BM này."
+            if self.partners
+            else "Chưa có đối tác nào — bấm “Tải lại” để lấy từ Facebook."
+        )
+        self._apply_filter()
+        self._update_stats()
+
+    def _apply_filter(self) -> None:
+        needle = self.search_input.text().strip().lower()
+        for row, partner in enumerate(self.partners):
+            haystack = f"{partner['name']} {partner['id']}".lower()
+            self.table.setRowHidden(row, bool(needle) and needle not in haystack)
+
+    def _set_all_checked(self, checked: bool) -> None:
+        state = Qt.Checked if checked else Qt.Unchecked
+        for row in range(self.table.rowCount()):
+            if not self.table.isRowHidden(row):
+                self.table.item(row, 0).setCheckState(state)
+
+    def _checked_ids(self) -> set[str]:
+        """Đọc ID đang tick từ chính bảng — vẫn đúng khi danh sách vừa đổi."""
+        ids = set()
+        for row in range(self.table.rowCount()):
+            check = self.table.item(row, 0)
+            id_cell = self.table.item(row, 2)
+            if check and id_cell and check.checkState() == Qt.Checked:
+                ids.add(id_cell.text())
+        return ids
+
+    def _checked_partners(self) -> list[dict]:
+        checked = self._checked_ids()
+        return [partner for partner in self.partners if partner["id"] in checked]
+
+    def _targets(self) -> list[dict]:
+        """Các BM sẽ nhận page, theo nguồn đang chọn."""
+        source = self._partner_source()
+        if source == "checked":
+            targets = self._checked_partners()
+        elif source == "own_bm":
+            bm_id = self.own_bm_combo.currentData()
+            targets = (
+                [{"id": bm_id, "name": self.ctx.businesses.get(bm_id, bm_id)}] if bm_id else []
+            )
+        else:
+            names = {partner["id"]: partner["name"] for partner in self.partners}
+            targets = [
+                {"id": partner_id, "name": names.get(partner_id, partner_id)}
+                for partner_id in fb.parse_page_ids(self.partner_ids_input.toPlainText())
+            ]
+        # Chia page cho chính BM gốc là vô nghĩa và Facebook sẽ báo lỗi.
+        return [target for target in targets if target["id"] != self.ctx.bm_id]
+
+    def _page_ids(self) -> list[str]:
+        if self._page_source() == "manual":
+            return fb.parse_page_ids(self.page_ids_input.toPlainText())
+        return [page["id"] for page in self.ctx.pages]
+
+    def _update_stats(self) -> None:
+        self.stat_partners.set_value(len(self.partners))
+        self.stat_pages.set_value(len(self.ctx.pages))
+        self.stat_targets.set_value(len(self._targets()))
+        self.stat_share.set_value(len(self._page_ids()))
+
+    # -- hành động ---------------------------------------------------------- #
+    def _share_pages(self) -> None:
+        if not self.ctx.require_connection():
+            return
+
+        targets = self._targets()
+        if not targets:
+            self.ctx.notify("Chưa chọn BM đối tác nào để nhận page.", "warn")
+            return
+
+        # Chưa có page thì tự tải rồi quay lại, không bắt người dùng bấm thêm.
+        if self._page_source() == "all" and not self.ctx.pages:
+            self.ctx.ensure_pages(then=self._share_pages)
+            return
+
+        page_ids = self._page_ids()
+        if not page_ids:
+            self.ctx.notify("Chưa có ID page nào để chia.", "warn")
+            return
+
+        preview = "\n".join(f"• {target['name']}" for target in targets[:8])
+        if len(targets) > 8:
+            preview += f"\n• … và {len(targets) - 8} BM khác"
+        confirm = w.ConfirmDialog(
+            "Xác nhận chia page",
+            f"Chia {len(page_ids)} page của BM gốc sang {len(targets)} BM sau?\n\n{preview}\n\n"
+            "Page vẫn thuộc BM gốc, đối tác chỉ được cấp quyền quản lý.",
+            "Chia page",
+            self,
+        )
+        if confirm.exec() != QDialog.Accepted:
+            return
+
+        settings = tasks.RunSettings.from_config(self.ctx.config)
+        worker = tasks.Worker(
+            tasks.task_share_pages_to_partners,
+            self.ctx.cookie,
+            self.ctx.info_token,
+            self.ctx.bm_id,
+            targets,
+            page_ids,
+            settings,
+        )
+
+        def done(result: dict) -> None:
+            self.ctx.notify(
+                f"Đã chia {result['shared']} lượt page, {len(result['errors'])} lỗi.",
+                "ok" if not result["errors"] else "warn",
+            )
+            # BM vừa nhận page có thể trở thành đối tác mới -> lấy lại danh sách.
+            self.ctx.ensure_partners(force=True)
+
+        self.ctx.run_worker(worker, done, "Đang chia page sang đối tác...")
+
+    def _remove_selected(self) -> None:
+        if not self.ctx.require_connection():
+            return
+        selected = self._checked_partners()
+        if not selected:
+            self.ctx.notify("Chưa tick đối tác nào để gỡ.", "warn")
+            return
+
+        preview = "\n".join(f"• {partner['name']}" for partner in selected[:8])
+        if len(selected) > 8:
+            preview += f"\n• … và {len(selected) - 8} đối tác khác"
+        confirm = w.ConfirmDialog(
+            "Xác nhận gỡ đối tác",
+            f"Gỡ {len(selected)} BM đối tác sau khỏi BM gốc?\n\n{preview}\n\n"
+            "Đối tác sẽ mất toàn bộ quyền với tài sản đã được chia.",
+            "Gỡ đối tác",
+            self,
+        )
+        if confirm.exec() != QDialog.Accepted:
+            return
+
+        settings = tasks.RunSettings.from_config(self.ctx.config)
+        worker = tasks.Worker(
+            tasks.task_remove_partners,
+            self.ctx.cookie,
+            self.ctx.info_token,
+            self.ctx.bm_id,
+            selected,
+            settings,
+        )
+
+        def done(result: dict) -> None:
+            self.ctx.notify(
+                f"Đã gỡ {len(result['removed'])} đối tác, {len(result['errors'])} lỗi.",
+                "ok" if not result["errors"] else "warn",
+            )
+            self.ctx.ensure_partners(force=True)  # lấy lại từ server cho chắc
+
+        self.ctx.run_worker(worker, done, "Đang gỡ đối tác...")
+
+
+# --------------------------------------------------------------------------- #
+# Trang 4 — Cài đặt
 # --------------------------------------------------------------------------- #
 
 class SettingsPage(BasePage):
